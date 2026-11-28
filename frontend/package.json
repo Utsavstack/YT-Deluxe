@@ -1,6 +1,6 @@
 {
   "name": "yt-deluxe",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "rocketCritical": {
     "dependencies": [
@@ -24,7 +24,7 @@
       "build",
       "serve"
     ],
-    "warning": "🚨 CRITICAL: DO NOT REMOVE OR MODIFY ABOVE DEPENDENCIES - Required for app functionality"
+    "warning": "CRITICAL: DO NOT REMOVE OR MODIFY ABOVE DEPENDENCIES - Required for app functionality"
   },
   "dependencies": {
     "@dhiwise/component-tagger": "^1.0.10",

@@ -34,8 +34,30 @@ When building a new release, follow these step-by-step instructions in English t
 
 ---
 
+## 2.0.1 [2026-11-28] Latest
 
-## 2.0 [2026-06-01] Latest
+> [!NOTE]
+> **Patch Release: Critical YouTube 403 Forbidden Fix, PO-Token Integration & Download Reliability!**
+> This patch resolves stream blocking caused by YouTube's SABR streaming enforcement, upgrades `yt-dlp` to the latest release with native PO Token generation, eliminates false-positive thumbnail downloads, and adds automatic artifact cleanup for interrupted/failed tasks.
+
+> [!IMPORTANT]
+> **Verify Download Integrity (v2.0.1)**
+> - **SHA-256 (Setup.exe)**: `E896BF6DF85CD51974B999450C0EEEE850A7934E518B98249401B83BA173EFF0`
+> - **Verification Command (PowerShell)**:
+>   ```powershell
+>   Get-FileHash "YT-Deluxe-Setup-v2.0.1.exe" -Algorithm SHA256
+>   ```
+
+> [!TIP]
+> **Release Highlights**
+> - **YouTube 403 Forbidden Resolved**: Upgraded `yt-dlp` to `>=2026.11.23` and transitioned extractor client configuration to `['web', 'default']` to prevent SABR-only stream failures.
+> - **Proof of Origin (PO) Token Provider**: Integrated `bgutil-ytdlp-pot-provider` background service to dynamically supply valid GVS/PO tokens and bypass rate-limiting.
+> - **Accurate Media File Detection**: Eliminated the issue where download failures incorrectly marked `.webp` / `.jpg` thumbnails as completed downloads (`_is_valid_media_filename` validation and removed `ignoreerrors: True`).
+> - **Orphan Artifact & Part File Cleanup**: Added automatic disk sweep (`_cleanup_task_artifacts`) upon cancellation or network failure to prevent leftover `.part` and `.ytdl` files.
+
+---
+
+## 2.0.0 [2026-06-01]
 
 > [!NOTE]
 > **Major Release: UI/UX, Performance, Security!**

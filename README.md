@@ -13,6 +13,7 @@
 </h4>
 
 <p align="center">
+  <a href="#"><img src="https://img.shields.io/badge/version-2.0.1-blue?style=flat-square" alt="Version"></a>
   <a href="#"><img src="https://img.shields.io/badge/status-active-brightgreen?style=flat-square" alt="Status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="License"></a>
   <a href="#"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Web-informational?style=flat-square" alt="Platform"></a>
@@ -242,7 +243,7 @@ YT Deluxe is still growing. Here's where we're headed:
 - **Node.js** v18 or LTS
 - **Python** 3.10+ (tested on 3.13)
 - **FFmpeg** - must be in system PATH ([download here](https://ffmpeg.org/download.html))
-- **yt-dlp** `>= 2026.3.17` (keep updated)
+- **yt-dlp** `>= 2026.11.23` (keep updated)
 
 ### 7.2 Frontend
 ```bash
@@ -599,6 +600,6 @@ These terms may be updated at any time. The latest version will always be availa
 <p align="center">
   Built with love as a Free &amp; Open Source Project<br>
   <strong>Made With❤️UP7</strong><br><br>
-  <em>Last Updated: May 2026</em>
+  <em>Last Updated: Nov 2026</em>
 </p>
 

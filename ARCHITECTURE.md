@@ -2811,7 +2811,7 @@ Follow this setup to run both servers (React + FastAPI) locally on any developme
 |---|---|---|
 | fastapi | `0.133.0` | High-performance async API |
 | uvicorn[standard] | `0.41.0` | ASGI server |
-| yt-dlp | `>=2026.3.17` | YouTube video/audio extraction |
+| yt-dlp | `>=2026.11.23` | YouTube video/audio extraction |
 | ffmpeg | `>=16.04.2026` | Video merging and MP3 conversion |
 | bgutil-pot-provider | `latest` | Automatic PO token generation |
 | requests | `2.32.5` | HTTP requests & Streaming |
@@ -2829,7 +2829,7 @@ Follow this setup to run both servers (React + FastAPI) locally on any developme
 
 - **Node.js**: `v18 or LTS`
 - **Python**: `3.10+ (Tested on 3.13)`
-- **yt-dlp** `>=2026.3.17 (keep as soon as possible updated)` *for YouTube Downloads*
+- **yt-dlp** `>=2026.11.23 (keep as soon as possible updated)` *for YouTube Downloads*
 
 - **FFmpeg**: `>=16.04.2026 (keep as soon as possible updated)` *for Merging Videos*
 
@@ -3249,9 +3249,11 @@ flowchart TD
 The installer is built using Inno Setup 6 compiler by packaging the React frontend, FastAPI backend, and desktop UI wrapper.
 
 1. Open a PowerShell terminal in the project root directory.
-2. Run the compiler tool command to compile and generate `YT-Deluxe-Setup-v2.0.0.exe` under the `desktop/installer/Output/` folder:
+2. Run the compiler tool command to compile and generate `YT-Deluxe-Setup-v<Version>.exe` (e.g. `YT-Deluxe-Setup-v2.0.1.exe`) under the `desktop/installer/Output/` folder:
    ```powershell
-   & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "desktop/installer/setup.iss"
+   & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" "desktop/installer/setup.iss"
+   # Or if installed system-wide:
+   # & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "desktop/installer/setup.iss"
    ```
 
 ##### 🏃 Phase 2: Run (Generate SHA-256 Checksum)
@@ -3259,11 +3261,11 @@ Once the build is complete, calculate the cryptographic hash value of the instal
 
 1. Compute the SHA-256 hash using the following native command in PowerShell:
    ```powershell
-   Get-FileHash "C:\Path\To\YT-Deluxe\desktop\installer\Output\YT-Deluxe-Setup-v2.0.0.exe" -Algorithm SHA256 | Select-Object Hash
+   Get-FileHash "desktop\installer\Output\YT-Deluxe-Setup-v2.0.1.exe" -Algorithm SHA256 | Select-Object Hash
    ```
-2. The output lists the cryptographic fingerprint. For the official release v2.0.0, this is:
+2. The output lists the cryptographic fingerprint for the release. For the official release v2.0.1, this is:
    ```text
-   F03055B6ED82662FA73E4803931F6CD853F75E79736D3EC36581271A3B94FCCC
+   E896BF6DF85CD51974B999450C0EEEE850A7934E518B98249401B83BA173EFF0
    ```
 
 ##### 🔍 Phase 3: Check (Verify Download Integrity)
@@ -3271,10 +3273,10 @@ Before running the executable installer on any target machine, users can perform
 
 1. Open PowerShell and run this check command:
    ```powershell
-   Get-FileHash "YT-Deluxe-Setup-v2.0.0.exe" -Algorithm SHA256
+   Get-FileHash "YT-Deluxe-Setup-v2.0.1.exe" -Algorithm SHA256
    ```
 2. Compare the output hash with the official publication hash:
-   - **Official Hash**: `6400AFE8C6D81E58911D58BD4AE9F0D2756811E946BD0E6F1BA376954C1BBB2A`
+   - **Official Hash**: `E896BF6DF85CD51974B999450C0EEEE850A7934E518B98249401B83BA173EFF0`
    - If the hashes match, the installer is verified safe and intact.
    - If they do not match, **do not execute** the installer, as it is corrupt or compromised.
 

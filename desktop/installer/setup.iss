@@ -14,7 +14,7 @@
 ; ═══════════════════════════════════════════════════════════════════════════════
 
 #define MyAppName "YT Deluxe"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "Utsavstack"
 #define MyAppURL "https://github.com/Utsavstack/YT-Deluxe"
 #define MyAppExeName "YT-Deluxe.exe"
@@ -30,7 +30,7 @@ AppSupportURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 OutputDir=output
-OutputBaseFilename=YT-Deluxe-Setup-v2.0.0
+OutputBaseFilename=YT-Deluxe-Setup-v2.0.1
 SetupIconFile=..\assets\icon.ico
 Compression=lzma2/ultra64
 SolidCompression=yes

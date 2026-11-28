@@ -5,8 +5,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional
 import uuid
 import os
+import re
+import socket
 import subprocess
 import sys
+
+# Ensure bundled bgutil PO Token yt-dlp plugin is discoverable even if not pip-installed
+_bgutil_plugin_dir = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'bgutil-ytdlp-pot-provider', 'plugin'
+)
+if (
+    os.path.isdir(_bgutil_plugin_dir)
+    and _bgutil_plugin_dir not in sys.path
+    and not any(
+        p and os.path.isfile(os.path.join(p, 'yt_dlp_plugins', 'extractor', 'getpot_bgutil.py'))
+        for p in sys.path
+    )
+):
+    sys.path.insert(0, _bgutil_plugin_dir)
+
 from yt_dlp import YoutubeDL
 from datetime import datetime
 import json
@@ -290,9 +307,20 @@ bgutil_process = None
 
 app = FastAPI(title="YT Deluxe Backend")
 
+def _is_port_open(host: str, port: int) -> bool:
+  try:
+    with socket.create_connection((host, port), timeout=0.5):
+      return True
+  except OSError:
+    return False
+
 @app.on_event("startup")
 def startup_event():
   global bgutil_process
+  if _is_port_open("127.0.0.1", 4416):
+    print("PO Token Generator Server already listening on port 4416.")
+    return
+
   # Try Rust binary first (Docker/Render), then fall back to Node.js (local dev)
   rust_path = '/usr/local/bin/bgutil-pot'
   node_path = os.path.join(os.path.dirname(__file__), 'bgutil-ytdlp-pot-provider', 'server', 'build', 'main.js')
@@ -368,11 +396,13 @@ def get_yt_opts():
     'js_runtimes': {'node': {}},
     'extractor_args': {
       'youtube': {
-        'player_client': ['mweb', 'default'],
+        # 'mweb' is broken (SABR-only experiment, see yt-dlp#12482).
+        # 'web' + 'default' gives the widest format coverage.
+        'player_client': ['web', 'default'],
       }
     },
     'http_headers': {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 10; SM-G981B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept-Language': 'en-US,en;q=0.9',
     },
     'nocheckcertificate': True,
@@ -386,11 +416,11 @@ def get_yt_search_opts():
     'js_runtimes': {'node': {}},
     'extractor_args': {
       'youtube': {
-        'player_client': ['web_creator', 'default'],
+        'player_client': ['web', 'default'],
       }
     },
     'http_headers': {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Accept-Language': 'en-US,en;q=0.9',
     },
     'nocheckcertificate': True,
@@ -2006,6 +2036,56 @@ def schedule_deletion(filepath: str, delay: int = 600):
       
   threading.Thread(target=delete_task, daemon=True).start()
 
+_PARTIAL_EXTS = ('.part', '.ytdl', '.tmp', '.temp')
+_IMAGE_EXTS = ('.webp', '.jpg', '.jpeg', '.png')
+
+
+def _is_valid_media_filename(fname: str, allow_images: bool = False) -> bool:
+  """Return True if fname is a completed media file (not .part/.ytdl/temp or thumbnail)."""
+  lower = fname.lower()
+  if lower.endswith(_PARTIAL_EXTS) or '.part-frag' in lower or lower.startswith('_tmp_trim_'):
+    return False
+  if not allow_images and lower.endswith(_IMAGE_EXTS):
+    return False
+  return True
+
+
+def _cleanup_task_artifacts(
+  target_dir: str,
+  existing_files: set,
+  base_filename: str = "",
+  unique_prefix: str = "",
+  images_only: bool = False,
+):
+  """Remove partial/temp files (or orphan thumbnails) created during this download task."""
+  if not target_dir or existing_files is None or not os.path.isdir(target_dir):
+    return
+  try:
+    new_files = set(os.listdir(target_dir)) - existing_files
+  except Exception:
+    return
+
+  prefix_lower = (base_filename or "")[:40].lower()
+  for fname in new_files:
+    lower = fname.lower()
+    matches_task = (
+      (unique_prefix and unique_prefix in fname)
+      or (prefix_lower and lower.startswith(prefix_lower))
+    )
+    if not matches_task:
+      continue
+    if images_only:
+      if not lower.endswith(_IMAGE_EXTS):
+        continue
+    try:
+      fpath = os.path.join(target_dir, fname)
+      if os.path.isfile(fpath):
+        os.remove(fpath)
+        print(f"[cleanup] Removed leftover artifact: {fname}")
+    except Exception:
+      pass
+
+
 # Download worker function
 def download_worker(task_id: str, url: str, quality: str = None,
           format: str = None, trim_start: float = None,
@@ -2016,6 +2096,10 @@ def download_worker(task_id: str, url: str, quality: str = None,
           container: str = None,          # Change D: output container
           convert_to_mp3: bool = False,   # Change D: MP3 transcode toggle
           organize_folders: bool = None): # None → fall back to registry AutoOrganize setting
+  TARGET_DIR = None
+  existing_files = None
+  base_filename = ""
+  trim_unique_prefix = f"_ytd_{task_id[:12]}"
   try:
     if is_desktop:
       # ── Resolve desktop download path ────────────────────────────────────
@@ -2084,6 +2168,8 @@ def download_worker(task_id: str, url: str, quality: str = None,
     
     # Clean filename for filesystem
     base_filename = "".join(c for c in base_filename if c.isalnum() or c in (' ', '-', '_')).rstrip()
+    if not base_filename:
+      base_filename = info.get('id', 'video')
     
     # Check for direct thumbnail download
     if type == "thumbnail":
@@ -2169,7 +2255,7 @@ def download_worker(task_id: str, url: str, quality: str = None,
       else:
         fmt_spec = format_id
 
-      output_template = f"{TARGET_DIR}/{base_filename}.%(ext)s"
+      output_template = os.path.join(TARGET_DIR, f"{base_filename}.%(ext)s")
       ydl_opts = {
         **get_yt_opts(),
         'outtmpl': output_template,
@@ -2184,14 +2270,15 @@ def download_worker(task_id: str, url: str, quality: str = None,
 
     elif type == 'audio' or convert_to_mp3 or format in ('mp3', 'opus', 'm4a', 'audio'):
       # Change F: AUDIO DOWNLOAD — native format OR MP3 transcode
-      output_template = f"{TARGET_DIR}/{base_filename}.%(ext)s"
+      output_template = os.path.join(TARGET_DIR, f"{base_filename}.%(ext)s")
       # Determine which audio stream to use
       # The frontend passes the chosen stream in `audio_format_id` for audio downloads
       effective_audio_id = audio_format_id or format_id
       audio_fmt = effective_audio_id if effective_audio_id else 'bestaudio/best'
 
       if convert_to_mp3 or format == 'mp3':
-        # MP3 transcode path (original behavior preserved)
+        # MP3 transcode path — never set ignoreerrors=True, otherwise yt-dlp
+        # swallows 403/download errors and leaves only the .webp thumbnail!
         ydl_opts = {
           **get_yt_opts(),
           'outtmpl': output_template,
@@ -2205,7 +2292,6 @@ def download_worker(task_id: str, url: str, quality: str = None,
           'progress_hooks': [lambda d: progress_hook(d, task_id)],
           'retries': 10,
           'fragment_retries': 10,
-          'ignoreerrors': True,
           **cookie_opts,
         }
       else:
@@ -2293,7 +2379,7 @@ def download_worker(task_id: str, url: str, quality: str = None,
         format_spec = "bestvideo+bestaudio/best"
       
       safe_container = container if container in ('mp4', 'mkv', 'webm', 'mov') else None
-      output_template = f"{TARGET_DIR}/{base_filename}.%(ext)s"
+      output_template = os.path.join(TARGET_DIR, f"{base_filename}.%(ext)s")
       ydl_opts = {
         **get_yt_opts(),
         'outtmpl': output_template,
@@ -2308,12 +2394,35 @@ def download_worker(task_id: str, url: str, quality: str = None,
     
     # ── For TRIMMED downloads: patch outtmpl to use task_id prefix so the file
     # is always unique — no collision with previous downloads of the same video.
-    is_trimmed_request = (trim_start is not None or trim_end is not None)
-    trim_unique_prefix = f"_ytd_{task_id[:12]}"
+    # Only treat as trimmed when start > 0.5s or end is strictly less than duration - 0.5s
+    # (VideoTrimmer initializes trim_end=duration on mount even when not trimming).
+    video_dur = float(info.get('duration') or 0)
+    has_real_trim_start = trim_start is not None and float(trim_start) > 0.5
+    has_real_trim_end = trim_end is not None and (video_dur <= 0 or float(trim_end) < video_dur - 0.5)
+    is_trimmed_request = has_real_trim_start or has_real_trim_end
     if is_trimmed_request and 'outtmpl' in ydl_opts:
       orig_outtmpl = ydl_opts['outtmpl']
       # Insert unique prefix before the extension placeholder
       ydl_opts['outtmpl'] = orig_outtmpl.replace('.%(ext)s', f'{trim_unique_prefix}.%(ext)s')
+
+    # Capture exact output filepath via yt-dlp hooks so we never pick a .part or thumbnail
+    captured_final_paths = []
+    captured_dl_paths = []
+
+    def _capture_dl_hook(d):
+      if d.get('status') == 'finished':
+        fn = d.get('filename')
+        if fn:
+          captured_dl_paths.append(fn)
+
+    def _capture_pp_hook(d):
+      if d.get('status') == 'finished':
+        fp = (d.get('info_dict') or {}).get('filepath')
+        if fp:
+          captured_final_paths.append(fp)
+
+    ydl_opts['progress_hooks'] = list(ydl_opts.get('progress_hooks', [])) + [_capture_dl_hook]
+    ydl_opts['postprocessor_hooks'] = list(ydl_opts.get('postprocessor_hooks', [])) + [_capture_pp_hook]
 
     # ── Check cancellation before starting the heavy download ──────────────
     with cancelled_tasks_lock:
@@ -2339,18 +2448,7 @@ def download_worker(task_id: str, url: str, quality: str = None,
       if not is_pause:
         # Cancel — clean up partial files
         print("[cancel] Cleaning up partial files...")
-        try:
-          current_files = set(os.listdir(TARGET_DIR))
-          partial_files = current_files - existing_files
-          for pf in partial_files:
-            pf_path = os.path.join(TARGET_DIR, pf)
-            try:
-              os.remove(pf_path)
-              print(f"[cancel] Removed partial file: {pf}")
-            except Exception:
-              pass
-        except Exception:
-          pass
+        _cleanup_task_artifacts(TARGET_DIR, existing_files, base_filename, trim_unique_prefix)
         download_tasks[task_id].update({"status": "cancelled", "error": None})
       else:
         # Pause — keep .part files for resume
@@ -2362,52 +2460,61 @@ def download_worker(task_id: str, url: str, quality: str = None,
         cancelled_tasks.discard(task_id)
       return
 
-    # Find the downloaded file
-    # ── TRIMMED: look for the task_id-prefixed file (100% deterministic) ──
-    if is_trimmed_request:
-      trim_files = [f for f in os.listdir(TARGET_DIR) if trim_unique_prefix in f]
-      downloaded_files = trim_files if trim_files else []
-    else:
-      # ── PRIMARY: find files NEW since the pre-download snapshot ──
-      current_files = set(os.listdir(TARGET_DIR))
-      new_files = current_files - existing_files
-      if new_files:
-        matching = [f for f in new_files if f.lower().startswith(base_filename.lower()[:50])]
-        downloaded_files = matching if matching else list(new_files)
-      else:
-        # ── FALLBACK A: title-prefix match among files modified in the last 90 s ──
-        recent_by_name = [
+    # Find the downloaded file (preferring hook-captured paths, strictly excluding .part & thumbnails)
+    downloaded_files = []
+    for candidate_path in list(reversed(captured_final_paths)) + list(reversed(captured_dl_paths)):
+      if not candidate_path:
+        continue
+      cname = os.path.basename(candidate_path)
+      if _is_valid_media_filename(cname, allow_images=False) and os.path.isfile(candidate_path) and os.path.getsize(candidate_path) > 0:
+        downloaded_files = [cname]
+        break
+
+    if not downloaded_files:
+      if is_trimmed_request:
+        trim_files = [
           f for f in os.listdir(TARGET_DIR)
-          if f.lower().startswith(base_filename.lower()[:50])
-          and (time.time() - os.path.getmtime(os.path.join(TARGET_DIR, f))) < 90
+          if trim_unique_prefix in f and _is_valid_media_filename(f, allow_images=False)
         ]
-        if recent_by_name:
-          recent_by_name.sort(
-            key=lambda f: os.path.getmtime(os.path.join(TARGET_DIR, f)), reverse=True
-          )
-          downloaded_files = [recent_by_name[0]]
+        downloaded_files = trim_files if trim_files else []
+      else:
+        # ── PRIMARY: find valid media files NEW since the pre-download snapshot ──
+        current_files = set(os.listdir(TARGET_DIR))
+        new_files = [
+          f for f in (current_files - existing_files)
+          if _is_valid_media_filename(f, allow_images=False)
+        ]
+        if new_files:
+          matching = [f for f in new_files if f.lower().startswith(base_filename.lower()[:50])]
+          pool = matching if matching else new_files
+          # Prefer final merged/transcoded files over intermediate .f137.mp4 streams
+          final_pool = [f for f in pool if not re.search(r'\.f\d+\.[^.]+$', f.lower())]
+          chosen_pool = final_pool if final_pool else pool
+          chosen_pool.sort(key=lambda f: os.path.getmtime(os.path.join(TARGET_DIR, f)), reverse=True)
+          downloaded_files = [chosen_pool[0]]
         else:
-          # ── FALLBACK B: most recently modified file in the last 60 s ──
-          all_files = os.listdir(TARGET_DIR)
-          if all_files:
-            all_files_with_time = [
-              (f, os.path.getmtime(os.path.join(TARGET_DIR, f)))
-              for f in all_files
-            ]
-            all_files_with_time.sort(key=lambda x: x[1], reverse=True)
-            if time.time() - all_files_with_time[0][1] < 60:
-              downloaded_files = [all_files_with_time[0][0]]
-            else:
-              downloaded_files = []
-          else:
-            downloaded_files = []
+          # ── FALLBACK A: title-prefix match among valid media files modified in the last 90 s ──
+          recent_by_name = [
+            f for f in os.listdir(TARGET_DIR)
+            if _is_valid_media_filename(f, allow_images=False)
+            and f.lower().startswith(base_filename.lower()[:50])
+            and (time.time() - os.path.getmtime(os.path.join(TARGET_DIR, f))) < 90
+          ]
+          if recent_by_name:
+            recent_by_name.sort(
+              key=lambda f: os.path.getmtime(os.path.join(TARGET_DIR, f)), reverse=True
+            )
+            downloaded_files = [recent_by_name[0]]
+
+    # Clean up any leftover thumbnail files (e.g. .webp/.jpg written by writethumbnail)
+    _cleanup_task_artifacts(TARGET_DIR, existing_files, base_filename, trim_unique_prefix, images_only=True)
 
     if downloaded_files:
       filename = downloaded_files[0]
       filepath = os.path.join(TARGET_DIR, filename)
       
-      # Apply trimming if specified
-      if trim_start is not None or trim_end is not None:
+      # Apply trimming only when actually trimmed
+      if is_trimmed_request:
         ts = float(trim_start or 0)
         te = float(trim_end) if trim_end is not None else float(info.get('duration', ts + 1))
         clip_duration = te - ts
@@ -2457,9 +2564,9 @@ def download_worker(task_id: str, url: str, quality: str = None,
         
         # Replace the task_id-prefixed file with the trimmed output,
         # then rename to clean base_filename so history shows a clean name.
-        if os.path.exists(filepath):
-          os.remove(filepath)
-        if os.path.exists(temp_trimmed):
+        if os.path.exists(temp_trimmed) and os.path.getsize(temp_trimmed) > 0:
+          if os.path.exists(filepath):
+            os.remove(filepath)
           # Clean filename = base_filename + ext (no task_id prefix)
           clean_filename = f"{base_filename}{file_ext}"
           clean_filepath = os.path.join(TARGET_DIR, clean_filename)
@@ -2469,6 +2576,10 @@ def download_worker(task_id: str, url: str, quality: str = None,
           os.rename(temp_trimmed, clean_filepath)
           filename = clean_filename
           filepath = clean_filepath
+        else:
+          if os.path.exists(temp_trimmed):
+            os.remove(temp_trimmed)
+          raise Exception("FFmpeg trimming failed to produce output file")
         # filename and filepath now point to the clean, trimmed file
 
       # Schedule auto-deletion after 10 minutes only for web
@@ -2544,11 +2655,15 @@ def download_worker(task_id: str, url: str, quality: str = None,
       is_pause = task_status == "paused"
       print(f"[{'pause' if is_pause else 'cancel'}] Task {task_id} aborted (caught in outer handler)")
       if not is_pause:
+        _cleanup_task_artifacts(TARGET_DIR, existing_files, base_filename, trim_unique_prefix)
         download_tasks[task_id].update({"status": "cancelled", "error": None})
       else:
         download_tasks[task_id].update({"error": None})
       _save_tasks()
       return
+
+    # Clean up partial .part files and orphan thumbnails when a download fails
+    _cleanup_task_artifacts(TARGET_DIR, existing_files, base_filename, trim_unique_prefix)
 
     download_tasks[task_id].update({
       "status": "error",
